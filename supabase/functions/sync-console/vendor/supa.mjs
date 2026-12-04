@@ -200,19 +200,21 @@ export async function refreshLeads(leadIds) {
   }
 }
 
-/** Every console lead id this dialer holds. Walks up through the ids rather than
- *  by offset so it cannot miss one, whatever page size the server decides to give. */
-export async function heldSourceIds() {
-  const ids = new Set()
-  let after = -1
-  for (;;) {
-    const { data, error } = await supa.from('leads').select('source_id')
-      .not('source_id', 'is', null).gt('source_id', after)
-      .order('source_id', { ascending: true }).limit(1000)
-    if (error) throw error
-    if (!data?.length) return ids
-    for (const r of data) { ids.add(Number(r.source_id)); after = Number(r.source_id) }
-  }
+/** How far down the console's list the refresh pass has got. Kept in app_settings with
+ *  the app's other internal state, because each run may be a different instance. */
+const REFRESH_PLACE = 'pull_refresh_at'
+
+export async function refreshPlace() {
+  const { data, error } = await supa.from('app_settings').select('value').eq('key', REFRESH_PLACE).maybeSingle()
+  if (error) throw error
+  const n = Number(data?.value)
+  return Number.isInteger(n) && n > 0 ? n : 0
+}
+
+export async function saveRefreshPlace(offset) {
+  const { error } = await supa.from('app_settings')
+    .upsert({ key: REFRESH_PLACE, value: offset, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  if (error) throw error
 }
 
 /** What state each of these leads is in, so a caller can leave alone the ones that

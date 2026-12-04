@@ -208,34 +208,27 @@ export async function leadsPage(limit, offset) {
   return api('leads', { params: { dialable: 1, limit, offset } })
 }
 
-/** One page of leads with no filter: every row the console holds, newest-scored
- *  first. This is the only way to ask about leads we already imported, because
- *  importing marks them contacted and that drops them out of `dialable`. */
+/** One page of leads with no filter: { total, leads }, newest-scored first. This is
+ *  the only way to ask about leads we already imported, because importing marks them
+ *  contacted and that drops them out of `dialable`. */
 export async function allLeadsPage(limit, offset) {
   return api('leads', { params: { limit, offset } })
 }
 
-async function* pagesOf(fetchPage, pageSize, status = {}) {
+async function* pagesOf(fetchPage, pageSize) {
   const size = Math.min(pageSize, PAGE_MAX)
   let offset = 0, pages = 0
-  status.truncated = false
   for (;;) {
     const { total, leads } = await fetchPage(size, offset)
     if (!leads?.length) return
     yield leads
     offset += leads.length
-    status.rows = offset
     pages++
     if (offset >= Number(total ?? 0)) return
     // The console counts and lists in two queries, so a scrape finishing while we
     // read can keep its total ahead of us and there would be no end to the paging.
-    // This is a hard stop on that, and on a console grown too big to walk every
-    // quarter of an hour — at which point it needs a way to ask about given ids.
+    // This is a hard stop on that.
     if (pages >= MAX_PAGES) {
-      // The caller has to know it only saw part of the list: concluding anything
-      // about the leads it never reached — that they are gone, say — would be
-      // wrong, and that conclusion would be about nearly all of them.
-      status.truncated = true
       console.error(`  console leads: stopped after ${MAX_PAGES} pages (${offset} rows of ${total}).`)
       return
     }
@@ -247,11 +240,10 @@ export async function* dialableLeads(pageSize = 500) {
   yield* pagesOf(leadsPage, pageSize)
 }
 
-/** Page through every lead the console holds. Yields arrays of rows. `status` is
- *  filled in as we go: `rows` is how many we read, and `truncated` says we gave up
- *  before the end of the list. */
-export async function* allLeads(pageSize = PAGE_MAX, status = {}) {
-  yield* pagesOf(allLeadsPage, pageSize, status)
+/** Page through the leads the console has under one contact status. Yields arrays of
+ *  rows; read the status off each row rather than trusting the filter. */
+export async function* leadsWithStatus(status) {
+  yield* pagesOf((limit, offset) => api('leads', { params: { status, limit, offset } }), PAGE_MAX)
 }
 
 export async function setStatus(id, status, note) {

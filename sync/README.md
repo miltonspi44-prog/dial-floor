@@ -163,12 +163,6 @@ the only thing in the queue, because there is nothing else for the console to ac
 and so no proof it is the row. That is deliberate: it costs one request a minute, and
 the waiting line above is what tells the owner to go and look.
 
-**"lead(s) we hold were not in the console's list this time"** They may have been
-deleted in the console, or the list may simply have moved under us while we read it
-(the console counts and lists in two queries and orders by a score the scraper keeps
-changing). Nothing is deleted here on the strength of that — the dialer only reports
-it.
-
 **"The console lists N row(s) with no phone number anyone could dial"** The console's
 own row for that lead has no usable number, so nothing was copied from it. If the
 console has told us to stop calling that lead, that still happens: the number we hold
@@ -214,8 +208,12 @@ prints.
 
 ## What a pull counts, and what it writes
 
-Every quarter of an hour the refresh pass looks at every lead the console still
-lists. Three different questions are asked of each row (`lib/map.mjs`):
+Every run first asks the console for its do-not-call and wrong-number leads, all of
+them, and suppresses the ones it holds. The refresh pass then reads the next 5,000
+rows of the console's list and remembers where it stopped (`pull_refresh_at` in
+`app_settings`), so with 107,000 leads a corrected phone number arrives within about
+five and a half hours. It used to read the whole list every time, which outgrew the two
+seconds of CPU a hosted run gets. Three different questions are asked of each row (`lib/map.mjs`):
 
 - **Is anything different at all?** Then the row is written, so what is on file
   matches the console to the byte. A row that is the same is left alone — on a
