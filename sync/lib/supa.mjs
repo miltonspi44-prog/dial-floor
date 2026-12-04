@@ -16,6 +16,23 @@ export const supa = new Proxy({}, {
   },
 })
 
+// How many days a new registry lead waits in the console after the scraper finds
+// it (0049's pull_hold_registry_days). 14 when nobody has set it, the same default
+// the settings registry shows on the Settings page.
+export const REGISTRY_HOLD_DEFAULT = 14
+
+/** The registry hold, in days. A failed read is not a reason to stop pulling every
+ *  other source: it falls back to the default and says so. */
+export async function registryHoldDays() {
+  const { data, error } = await supa.from('app_settings').select('value').eq('key', 'pull_hold_registry_days').maybeSingle()
+  if (error) {
+    console.error(`  could not read the registry hold (${error.message}); holding ${REGISTRY_HOLD_DEFAULT} days`)
+    return REGISTRY_HOLD_DEFAULT
+  }
+  const n = Number(data?.value)
+  return data?.value != null && Number.isFinite(n) && n >= 0 ? n : REGISTRY_HOLD_DEFAULT
+}
+
 // refresh_lead() is one round trip per lead, so a full import pays it thousands of
 // times. Each call is its own transaction over one lead's own rows, so a handful
 // at a time is safe and finishes in a fraction of the wall clock.
@@ -183,19 +200,21 @@ export async function refreshLeads(leadIds) {
   }
 }
 
-/** Every console lead id this dialer holds. Walks up through the ids rather than
- *  by offset so it cannot miss one, whatever page size the server decides to give. */
-export async function heldSourceIds() {
-  const ids = new Set()
-  let after = -1
-  for (;;) {
-    const { data, error } = await supa.from('leads').select('source_id')
-      .not('source_id', 'is', null).gt('source_id', after)
-      .order('source_id', { ascending: true }).limit(1000)
-    if (error) throw error
-    if (!data?.length) return ids
-    for (const r of data) { ids.add(Number(r.source_id)); after = Number(r.source_id) }
-  }
+/** How far down the console's list the refresh pass has got. Kept in app_settings with
+ *  the app's other internal state, because each run may be a different instance. */
+const REFRESH_PLACE = 'pull_refresh_at'
+
+export async function refreshPlace() {
+  const { data, error } = await supa.from('app_settings').select('value').eq('key', REFRESH_PLACE).maybeSingle()
+  if (error) throw error
+  const n = Number(data?.value)
+  return Number.isInteger(n) && n > 0 ? n : 0
+}
+
+export async function saveRefreshPlace(offset) {
+  const { error } = await supa.from('app_settings')
+    .upsert({ key: REFRESH_PLACE, value: offset, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  if (error) throw error
 }
 
 /** What state each of these leads is in, so a caller can leave alone the ones that

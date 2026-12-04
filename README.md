@@ -152,6 +152,50 @@ project's public URL and publishable key.
     under **Removed**, and **restore** brings them back.
   - A manager can't remove, demote or take themselves off the floor, so there's
     always an active manager. Agents can't change their own role.
+- **AI** (managers): every lead still in play is scored hourly on its chance of
+  reaching a conversation and of ending in a chance given or a sale. The model
+  learns from the floor's own last 90 days of calls, by trade, state, area
+  code, phone type, website, source, tier, reviews and scraper score, and pulls
+  thin evidence toward the floor average. Each agent's record per conversation
+  (a win 1, a callback or email 0.3) is learned the same way, overall and by
+  trade and state, and the morning radar proposes each agent the leads they
+  are likeliest to convert (setting `ai.match`). Gemini reads the aggregates
+  (and, since 0046, anything else on the floor) and writes the floor analysis: where
+  and when to call, who should work what, and lists worth building, each with
+  a one-click build. It writes one at 12:35 UTC daily or on demand. It needs
+  `GEMINI_API_KEY` in Supabase → Edge Functions → Secrets; the scores and the
+  matching work without it. The Dial page shows the lead's pickup and win
+  chance against average, and the list builder's "best leads first (AI)" orders a
+  list by chance of a win.
+  - **Teaching it** (0044, the AI page's *Talk & teach* and *Where it went wrong*
+    tabs): a manager teaches **lessons** ("roofing leads in FL are likelier to
+    convert, because …"), which multiply the score of every lead with all the
+    named traits on top of the data and are checked against the last 90 days of
+    calls; marks single leads **good** (×2) or **bad** (×¼); marks the analysis's
+    findings **right** or **wrong**; and **talks to Gemini**, which answers from
+    the floor's numbers, says whether the record agrees, and proposes lessons to
+    save in one click. Gemini reads every lesson, verdict and correction before
+    each analysis and reply. Each dial
+    keeps the score its lead had, so the review lists wins it rated low and hard
+    noes it rated high, and how its scores held up. Teaching reaches the scores
+    within a minute (a minute job rescores when asked, and hourly regardless). A
+    chance given recorded by hand counts as a win on the lead's last dial.
+  - **Reading everything** (0046): while it writes an analysis or answers in the
+    conversation, Gemini can look up anything on the floor (any lead, call,
+    agent's note, Zoom summary, callback, list or setting) with a `run_sql` tool.
+    Each query runs through `ai_sql()` as the `ai_reader` role: SELECT on every
+    table in `public` (and any added later), in a read-only transaction, at most
+    200 rows; it reaches nothing in `auth` (logins), Vault (the cron secret),
+    pg_net or pg_cron. The chat shows the queries behind each reply.
+  - **Flexible lessons** (0047): besides the business (trade, state, city, area
+    code, source, website, phone, tier, reviews, Google rating, scraper score,
+    words in its name, its signals), a lesson can name the lead's **calls so
+    far**: times called (`dials`), times picked up (`pickups`), how the last call
+    ended (`last_outcome`, or `none`) and days since it (`days_since`). Every
+    number takes any range (`3`, `2-4`, `3+`, `<3`, `>3`, several with commas),
+    up to 8 traits a lesson. A lead's score counts its calls so far; a lesson's
+    90-day record judges each dial by the lead's history before it. The editor
+    shows how many leads a lesson fits, and how such dials did, before it's saved.
 - **Radar** (managers): the morning run (the scheduler at 13:00 UTC, or the
   first Dial or Radar page of the business day) ranks the pool and *proposes*
   every free agent their best leads as a "Radar" list (`radar_deal_per_agent`,
@@ -216,7 +260,10 @@ project's public URL and publishable key.
     recent calls or the Handoffs ledger.
 - The sync loop (`cd sync && npm run loop`) keeps leads flowing in and statuses
   flowing back. Run it on any always-on PC (Task Scheduler recipe in the
-  console's own DEPLOY.md works the same here).
+  console's own DEPLOY.md works the same here). Registry leads wait in the
+  console until the scraper has had them two weeks (0049; Settings → Lead sync →
+  "Registry leads held after scraping", 0 = off); every other source comes in
+  as soon as it is scraped.
 
 ## Settings
 

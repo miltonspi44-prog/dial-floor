@@ -35,8 +35,14 @@ function tally(c: { count: number }[] | null): number {
   return c?.[0]?.count ?? 0
 }
 
-const STATES = ['', 'FL','GA','NC','SC','TN','VA','PA','OH','NY','NJ','MA','MD','CT','AL','KY','NH','ME','RI','DE','TX','WI','IL','IN','MI','AZ','CA','WA']
-const INTENTS = ['', 'no_website','social_only','free_subdomain','cheap_builder','broken_site','fresh_listing','review_rich','owner_mobile','never_answers','seasonal_window']
+const INTENTS = ['', 'no_website','social_only','free_subdomain','cheap_builder','broken_site','expired_domain','fresh_listing','review_rich','owner_mobile','never_answers','seasonal_window']
+// 0045: the "tries" rule, as build_list and builder_counts take it
+const TRIES = [
+  { key: '0', label: 'Not yet dialed' },
+  { key: '1', label: '1× no pickup' },
+  { key: '2', label: '2× no pickup' },
+  { key: '3+', label: '3+× no pickup' },
+]
 
 /** The status filter. 'open' is everything still in play, which is what this page
  *  has always shown; the rest let a manager go and find one list in particular. */
@@ -71,6 +77,10 @@ const PAGE = 20
 
 export default function Lists() {
   const [agents, setAgents] = useState<Profile[]>([])
+  // 0052: a handoff recorded by hand, waiting for the manager to say whose it is
+  const [credit, setCredit] = useState<{
+    it: ListLead; kind: 'chance_website' | 'sale_closed'; agent: string; note: string; busy: boolean; err: string | null
+  } | null>(null)
   const [agentError, setAgentError] = useState<string | null>(null)
   const [lists, setLists] = useState<ListRow[]>([])
   const [total, setTotal] = useState(0)
@@ -90,13 +100,20 @@ export default function Lists() {
   const [itemsErr, setItemsErr] = useState<string | null>(null)
   const [addQ, setAddQ] = useState('')
   const [addHits, setAddHits] = useState<{ id: number; name: string; phone_display: string | null; addr_city: string | null; addr_state: string | null }[]>([])
-  const [form, setForm] = useState({ name: '', agent: '', state: '', areaCode: '', tier: '', intent: '', minScore: '', mobileFirst: false, limit: '200' })
+  const [form, setForm] = useState({ name: '', agent: '', areaCode: '', tier: '', tries: '', intent: '', minScore: '', mobileFirst: false, aiOrder: true, limit: '200' })
   // 0041: the trades and sources on offer, counted under the rules picked so far
   // (tier first, then state and area code, then each other), and how many leads
   // the rules match in all. A list takes any of the trades picked, and any of
   // the sources picked.
-  const [counts, setCounts] = useState<{ trades: { key: string; n: number }[]; sources: { key: string; n: number }[]; total: number } | null>(null)
+  // 0050: and every state the pool has leads in, counted under the other rules,
+  // so the State menu matches what the scraper has rather than a fixed list.
+  const [counts, setCounts] = useState<{
+    trades: { key: string; n: number }[]; sources: { key: string; n: number }[]; tries?: { key: string; n: number }[]
+    states?: { key: string; n: number }[]; total: number
+  } | null>(null)
   const [pickedTrades, setPickedTrades] = useState<string[]>([])
+  // 0051: a list can take leads from several states (CA and WA in one list)
+  const [pickedStates, setPickedStates] = useState<string[]>([])
   const [pickedSources, setPickedSources] = useState<string[]>([])
 
   const query = `${filter.status}|${filter.kind}|${page}`
@@ -155,10 +172,11 @@ export default function Lists() {
   // the same rules the build will send, so the numbers shown are the numbers built
   const countRules: Record<string, unknown> = {}
   if (form.tier) countRules.tier = form.tier
-  if (form.state) countRules.state = form.state
+  if (pickedStates.length) countRules.state = pickedStates.join(',')
   if (/^[2-9]\d{2}(\s*,\s*[2-9]\d{2})*$/.test(form.areaCode.trim())) countRules.area_code = form.areaCode.trim()
   if (pickedTrades.length) countRules.category = pickedTrades.join(',')
   if (pickedSources.length) countRules.source = pickedSources.join(',')
+  if (form.tries) countRules.tries = form.tries
   const countKey = JSON.stringify(countRules)
   useEffect(() => {
     let live = true
@@ -168,6 +186,7 @@ export default function Lists() {
     return () => { live = false }
   }, [countKey, reload])
 
+  function pickState(key: string) { if (key && !pickedStates.includes(key)) setPickedStates([...pickedStates, key]) }
   function pickTrade(key: string) { if (key && !pickedTrades.includes(key)) setPickedTrades([...pickedTrades, key]) }
   function pickSource(key: string) { if (key && !pickedSources.includes(key)) setPickedSources([...pickedSources, key]) }
   const countOf = (list: { key: string; n: number }[] | undefined, key: string) => list?.find((x) => x.key === key)?.n ?? 0
@@ -190,15 +209,19 @@ export default function Lists() {
     e.preventDefault()
     setBusy(true); setMsg(null)
     const rules: Record<string, unknown> = {}
-    if (form.state) rules.state = form.state
+    if (pickedStates.length) rules.state = pickedStates.join(',')
     // 0038: the first three digits of the number, one area code or several (305,786)
     if (form.areaCode.trim()) rules.area_code = form.areaCode.trim()
     if (pickedTrades.length) rules.category = pickedTrades.join(',')
     if (pickedSources.length) rules.source = pickedSources.join(',')
+    // 0045: not yet dialed, or dialed 1, 2, 3+ times with nobody ever picking up
+    if (form.tries) rules.tries = form.tries
     if (form.tier) rules.tier = form.tier
     if (form.intent) rules.intent = form.intent
     if (form.minScore) rules.min_score = Number(form.minScore)
     if (form.mobileFirst) rules.phone_type = 'mobile'
+    // 0043: the likeliest wins first, and a list smaller than the match takes the best of it
+    if (form.aiOrder) rules.ai_order = true
     const name = form.name || `List ${new Date().toLocaleDateString()}`
     const { data, error: failed } = await supabase.rpc('build_list', {
       p_name: name,
@@ -307,14 +330,22 @@ export default function Lists() {
   }
 
   // 0042: a business that called back and gave a chance (or bought) after it was
-  // dialed: the outcome is recorded without a dial, credited to the list's agent
-  async function chance(it: ListLead, l: ListRow, kind: 'chance_website' | 'sale_closed') {
-    const what = kind === 'chance_website' ? 'gave the chance to build their website' : 'closed a sale'
-    const who = l.profiles?.name ?? 'you'
-    const summary = window.prompt(`${it.name} called back and ${what}? It is credited to ${who}, the number is held for good, and the console is told. A note for the handoff (optional):`)
-    if (summary === null) return
-    const { error: e } = await supabase.rpc('record_handoff', { p_lead_id: it.lead_id, p_kind: kind, p_summary: summary || null, p_agent: l.agent_id })
-    if (e) { setItemsErr(e.message); return }
+  // dialed: the outcome is recorded without a dial. 0052: the manager picks whose
+  // it is (two people can share one Zoom number, so it need not be the list's
+  // agent), and it counts in that agent's stats as their call and their handoff.
+  function chance(it: ListLead, l: ListRow, kind: 'chance_website' | 'sale_closed') {
+    setCredit({ it, kind, agent: l.agent_id ?? '', note: '', busy: false, err: null })
+  }
+
+  async function saveCredit() {
+    if (!credit) return
+    if (!credit.agent) { setCredit({ ...credit, err: 'Pick who took the call: the handoff counts in their stats.' }); return }
+    setCredit({ ...credit, busy: true, err: null })
+    const { error: e } = await supabase.rpc('record_handoff', {
+      p_lead_id: credit.it.lead_id, p_kind: credit.kind, p_summary: credit.note.trim() || null, p_agent: credit.agent,
+    })
+    if (e) { setCredit({ ...credit, busy: false, err: e.message }); return }
+    setCredit(null)
     setItemsErr(null)
     if (open) loadItems(open)
     refresh()
@@ -344,8 +375,12 @@ export default function Lists() {
           <label>Tier<select value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
             <option value="">any</option><option>A</option><option>B</option><option>C</option>
           </select></label>
-          <label>State<select value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })}>
-            {STATES.map((s) => <option key={s} value={s}>{s || 'any'}</option>)}
+          <label>State<select value="" onChange={(e) => pickState(e.target.value)}
+            title="Every state with leads in the pool, counted under the other rules picked; pick as many as you like">
+            <option value="">{pickedStates.length ? 'add another state…' : 'any state — or pick…'}</option>
+            {(counts?.states ?? []).filter((s) => !pickedStates.includes(s.key)).map((s) => (
+              <option key={s.key} value={s.key}>{s.key} ({s.n.toLocaleString()})</option>
+            ))}
           </select></label>
           <label>Area code<input style={{ width: 120 }} value={form.areaCode} onChange={(e) => setForm({ ...form, areaCode: e.target.value })}
             placeholder="305 or 305,786" inputMode="numeric" title="The first three digits of the number; several separated by commas" /></label>
@@ -361,6 +396,14 @@ export default function Lists() {
               <option key={s.key} value={s.key}>{s.key} ({s.n})</option>
             ))}
           </select></label>
+          <label>Pickups<select value={form.tries} onChange={(e) => setForm({ ...form, tries: e.target.value })}
+            title="How many times the lead has been dialed with nobody picking up; a lead someone has picked up for is in none of these">
+            <option value="">any</option>
+            {TRIES.map((t) => {
+              const n = counts?.tries?.find((x) => x.key === t.key)?.n
+              return <option key={t.key} value={t.key}>{t.label}{n != null ? ` (${n.toLocaleString()})` : counts?.tries ? ' (0)' : ''}</option>
+            })}
+          </select></label>
           <label>Intent<select value={form.intent} onChange={(e) => setForm({ ...form, intent: e.target.value })}>
             {INTENTS.map((s) => <option key={s} value={s}>{s || 'any'}</option>)}
           </select></label>
@@ -369,10 +412,23 @@ export default function Lists() {
           <label style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <input type="checkbox" checked={form.mobileFirst} onChange={(e) => setForm({ ...form, mobileFirst: e.target.checked })} /> mobile numbers only
           </label>
+          <label style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }} title="Order the list by the AI's chance of a win, and take the best of the match when the list is smaller">
+            <input type="checkbox" checked={form.aiOrder} onChange={(e) => setForm({ ...form, aiOrder: e.target.checked })} /> best leads first (AI)
+          </label>
           <button className="btn primary" disabled={busy}>{busy ? 'Building…' : 'Build list'}</button>
         </div>
-        {(pickedTrades.length > 0 || pickedSources.length > 0) && (
+        {(pickedStates.length > 0 || pickedTrades.length > 0 || pickedSources.length > 0) && (
           <div className="pickrow">
+            {pickedStates.length > 0 && (
+              <span className="picks"><span className="muted small">States (any of):</span>
+                {pickedStates.map((k) => (
+                  <span key={k} className="pickchip">{k} <span className="muted">({countOf(counts?.states, k).toLocaleString()})</span>
+                    <button type="button" aria-label={`Remove ${k}`} onClick={() => setPickedStates(pickedStates.filter((x) => x !== k))}>×</button>
+                  </span>
+                ))}
+                <button type="button" className="btn ghost small" onClick={() => setPickedStates([])}>clear</button>
+              </span>
+            )}
             {pickedTrades.length > 0 && (
               <span className="picks"><span className="muted small">Trades (any of):</span>
                 {pickedTrades.map((k) => (
@@ -494,8 +550,8 @@ export default function Lists() {
                                       {it.lead_state !== 'suppressed' && it.lead_state !== 'handoff' && (
                                         <>
                                           <button className="btn ghost small" title="Do not call: leaves every list and queue" onClick={() => dnc(it)}>DNC</button>
-                                          <button className="btn ghost small" title="They called back and gave a chance: recorded as a handoff, credited to the list's agent" onClick={() => chance(it, l, 'chance_website')}>Chance given</button>
-                                          <button className="btn ghost small" title="They called back and bought: recorded as a sale, credited to the list's agent" onClick={() => chance(it, l, 'sale_closed')}>Sale</button>
+                                          <button className="btn ghost small" title="They called back and gave a chance: recorded as a handoff for whoever took the call" onClick={() => chance(it, l, 'chance_website')}>Chance given</button>
+                                          <button className="btn ghost small" title="They called back and bought: recorded as a sale for whoever took the call" onClick={() => chance(it, l, 'sale_closed')}>Sale</button>
                                         </>
                                       )}
                                     </td>
@@ -541,6 +597,37 @@ export default function Lists() {
           </div>
         )}
       </div>
+      {credit && (
+        <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && !credit.busy) setCredit(null) }}>
+          <div className="popup creditform" role="dialog" aria-modal="true" aria-labelledby="credit-title"
+            onKeyDown={(e) => { if (e.key === 'Escape' && !credit.busy) setCredit(null) }}>
+            <h3 id="credit-title">{credit.kind === 'chance_website' ? 'Chance given' : 'Sale closed'}: {credit.it.name}</h3>
+            <p className="muted small" style={{ marginTop: 0 }}>
+              They called back and {credit.kind === 'chance_website' ? 'gave the chance to build their website' : 'bought'}. It is
+              recorded as a handoff, the number is held for good, and the console is told.
+            </p>
+            <label className="kpilabel" htmlFor="credit-agent">Whose handoff is it?</label>
+            <select id="credit-agent" autoFocus value={credit.agent} disabled={credit.busy}
+              onChange={(e) => setCredit({ ...credit, agent: e.target.value, err: null })}>
+              <option value="">— pick who took the call —</option>
+              {agents.map((a) => <option key={a.id} value={a.id}>{a.name}{a.role === 'manager' ? ' (manager)' : ''}</option>)}
+            </select>
+            <p className="muted small" style={{ margin: '6px 0 12px' }}>
+              Two people can share one Zoom number, so pick whoever took the callback, not just whoever owns the list.
+              It counts in their numbers as a call, a conversation and a handoff, everywhere a handoff counts.
+            </p>
+            <label className="kpilabel" htmlFor="credit-note">Note for the handoff (optional)</label>
+            <textarea id="credit-note" rows={2} value={credit.note} maxLength={500} disabled={credit.busy}
+              onChange={(e) => setCredit({ ...credit, note: e.target.value })}
+              placeholder={credit.kind === 'chance_website' ? 'called back - gave upfront - website' : 'called back - sale closed'} />
+            {credit.err && <div className="warnline" role="alert">{credit.err}</div>}
+            <div className="actionrow" style={{ marginTop: 12 }}>
+              <button className="btn primary" disabled={credit.busy} onClick={saveCredit}>{credit.busy ? 'Recording…' : 'Record the handoff'}</button>
+              <button className="btn ghost" disabled={credit.busy} onClick={() => setCredit(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -16,6 +16,15 @@ step. It does two jobs, on two clocks:
   else again, and then goes back over the leads we already hold to pick up anything
   the console has changed about them: a corrected phone number, a lead marked
   do-not-call or wrong-number, a lead that is no longer there.
+  **Registry leads wait** (migration 0049): a lead from a state business registry
+  comes in only once the scraper has had it for two weeks. Until then the pull
+  leaves it alone, so it is not marked contacted and the console keeps offering
+  it, and the first pull after its day takes it like any other lead. Every other
+  source comes in as soon as it is scraped. The two weeks is the setting
+  "Registry leads held after scraping" (Settings → Lead sync; 0 turns it off), and
+  each pull's detail says how many are waiting and when the next comes in. While a
+  registry lead waits, the console still counts it as dialable, so an export made
+  from the console in that time can include it.
 - **Push** (every minute) — sends the outcome of calls back to the console
   (do-not-call, sold, not interested, wrong number, callback, long term).
 
@@ -154,12 +163,6 @@ the only thing in the queue, because there is nothing else for the console to ac
 and so no proof it is the row. That is deliberate: it costs one request a minute, and
 the waiting line above is what tells the owner to go and look.
 
-**"lead(s) we hold were not in the console's list this time"** They may have been
-deleted in the console, or the list may simply have moved under us while we read it
-(the console counts and lists in two queries and orders by a score the scraper keeps
-changing). Nothing is deleted here on the strength of that — the dialer only reports
-it.
-
 **"The console lists N row(s) with no phone number anyone could dial"** The console's
 own row for that lead has no usable number, so nothing was copied from it. If the
 console has told us to stop calling that lead, that still happens: the number we hold
@@ -205,8 +208,12 @@ prints.
 
 ## What a pull counts, and what it writes
 
-Every quarter of an hour the refresh pass looks at every lead the console still
-lists. Three different questions are asked of each row (`lib/map.mjs`):
+Every run first asks the console for its do-not-call and wrong-number leads, all of
+them, and suppresses the ones it holds. The refresh pass then reads the next 5,000
+rows of the console's list and remembers where it stopped (`pull_refresh_at` in
+`app_settings`), so with 107,000 leads a corrected phone number arrives within about
+five and a half hours. It used to read the whole list every time, which outgrew the two
+seconds of CPU a hosted run gets. Three different questions are asked of each row (`lib/map.mjs`):
 
 - **Is anything different at all?** Then the row is written, so what is on file
   matches the console to the byte. A row that is the same is left alone — on a
