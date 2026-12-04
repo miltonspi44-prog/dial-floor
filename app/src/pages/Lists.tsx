@@ -35,7 +35,7 @@ function tally(c: { count: number }[] | null): number {
   return c?.[0]?.count ?? 0
 }
 
-const INTENTS = ['', 'no_website','social_only','free_subdomain','cheap_builder','broken_site','fresh_listing','review_rich','owner_mobile','never_answers','seasonal_window']
+const INTENTS = ['', 'no_website','social_only','free_subdomain','cheap_builder','broken_site','expired_domain','fresh_listing','review_rich','owner_mobile','never_answers','seasonal_window']
 // 0045: the "tries" rule, as build_list and builder_counts take it
 const TRIES = [
   { key: '0', label: 'Not yet dialed' },
